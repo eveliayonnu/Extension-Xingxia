@@ -1,0 +1,112 @@
+import { getRequestHeaders, saveSettingsDebounced, is_send_press, main_api } from '/script.js';
+import { extension_settings } from '/scripts/extensions.js';
+import { oai_settings } from '/scripts/openai.js';
+import { readSecretState } from '/scripts/secrets.js';
+
+const KEY = 'api_key_custom', NS = 'xingxiaApiHub';
+const $ = window.jQuery;
+const root = document.createElement('section');
+root.id = 'xingxia-api-hub';
+root.innerHTML = `<details><summary>星匣 · API 预设 <small>V1.0</small></summary><div class="xx-panel"><h3>我的 API 预设</h3><p>每个预设绑定独立密钥。仅支持自定义（兼容 OpenAI）。</p><div class="xx-actions"><button data-a="new">＋ 新增</button><button data-a="capture">保存当前连接</button><button data-a="refresh">刷新</button></div><input class="xx-search" placeholder="搜索名称、地址或模型" aria-label="搜索预设"><div class="xx-list"></div><div class="xx-editor" hidden><h4>编辑预设</h4><label>名称<input data-f="name" maxlength="100"></label><label>基础 URL（HTTPS）<input data-f="url" type="url" placeholder="https://example.com/v1"></label><label>模型<input data-f="model" placeholder="可手动填写"></label><label>已保存的密钥<select data-f="secret"></select></label><label>新密钥（填写后替代上述选择）<input data-f="key" type="password" autocomplete="off" spellcheck="false"></label><label>备注<textarea data-f="note" rows="2" maxlength="2000"></textarea></label><div class="xx-actions"><button data-a="save">保存预设</button><button data-a="cancel">取消</button></div><p>新增 Key 会写入酒馆原生密钥库。首次录入时请先停止生成。</p></div><div class="xx-actions xx-backup"><button data-a="export">加密备份</button><button data-a="import">导入备份</button><input type="file" accept=".json,application/json" hidden class="xx-file"></div><div class="xx-status" role="status" aria-live="polite">尚未检测连接。</div><p>密钥不写入插件设置；查看与完整备份遵循酒馆的密钥可见权限。测试生成可能消耗少量额度。</p></div></details>`;
+const q = s => root.querySelector(s);
+const f = n => q(`[data-f="${n}"]`);
+const status = msg => { q('.xx-status').textContent = msg; };
+const text = (tag, str, cls) => { const n = document.createElement(tag); n.textContent = str; if(cls)n.className=cls; return n; };
+const id = () => globalThis.crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), x=>x.toString(16).padStart(2,'0')).join('');
+let secrets = [], editing = null, busy = false;
+let settings;
+function cleanUrl(value) {
+  let u; try {u = new URL(String(value).trim());} catch {throw Error('基础 URL 无效。');}
+  if(u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) throw Error('请填写不含账号、参数或片段的 HTTPS 基础 URL。');
+  u.pathname = u.pathname.replace(/\/(?:chat\/completions|models)\/?$/, '').replace(/\/+$/, '');
+  return u.href.replace(/\/$/,'');
+}
+function validate(p) {
+  const name=String(p.name||'').trim(), model=String(p.model||'').trim();
+  if(!name || name.length>100) throw Error('请输入 1–100 字的名称。');
+  if(model.length>500) throw Error('模型名称过长。');
+  return {name,url:cleanUrl(p.url),model,note:String(p.note||'').slice(0,2000),secretId:String(p.secretId||'')};
+}
+function assertIdle(){ if(is_send_press) throw Error('请先结束当前生成。'); }
+async function post(path, body, timeout=25000){
+  const ctrl = new AbortController(), timer=setTimeout(()=>ctrl.abort(),timeout);
+  try {
+    const r=await fetch(path,{method:'POST',headers:getRequestHeaders(),body:JSON.stringify(body),signal:ctrl.signal,cache:'no-store'});
+    if(!r.ok) throw Error(`酒馆后台 HTTP ${r.status}${r.status===403?'（权限受限）':''}`);
+    if(r.status===204) return {};
+    return await r.json();
+  } catch(e){if(e.name==='AbortError')throw Error('请求超时，请检查酒馆后台与网络。');throw e;}
+  finally{clearTimeout(timer);}
+}
+async function refresh(){ const data=await post('/api/secrets/read',{}); if(!Object.hasOwn(data,KEY)) throw Error('此宿主未返回原生密钥列表。'); secrets=Array.isArray(data[KEY])?data[KEY]:[]; }
+function persist(){saveSettingsDebounced();}
+function keyExists(p){return secrets.some(s=>s.id===p.secretId);}
+function active(p){return main_api==='openai'&&oai_settings.chat_completion_source==='custom'&&String(oai_settings.custom_url||'').replace(/\/+$/,'')===p.url&&oai_settings.custom_model===p.model&&secrets.some(s=>s.id===p.secretId&&s.active);}
+function render(){
+  const list=q('.xx-list');list.replaceChildren();const term=q('.xx-search').value.toLowerCase();
+  const shown=settings.profiles.filter(p=>[p.name,p.url,p.model,p.note].join(' ').toLowerCase().includes(term));
+  if(!shown.length)list.append(text('p','暂无匹配预设。点击新增或保存当前连接。'));
+  for(const p of shown){
+    const card=text('article','', 'xx-card'), title=text('h4',p.name);card.append(title,text('span',active(p)?'当前连接':keyExists(p)?'已绑定密钥':'需要绑定密钥','xx-tag'),text('div',p.url,'xx-url'),text('div',p.model||'未选择模型','xx-muted'));
+    if(p.note)card.append(text('div',p.note,'xx-muted'));
+    const buttons=text('div','','xx-actions');
+    for(const [a,t] of [['apply','切换连接'],['models','拉取模型'],['test','测试'],['view','查看 Key'],['edit','编辑'],['delete','删除']]){const b=text('button',t);b.dataset.a=a;b.dataset.id=p.id;buttons.append(b);}
+    card.append(buttons);list.append(card);
+  }
+}
+function openEditor(p={}){
+  editing=p.id||null;for(const n of ['name','url','model','note'])f(n).value=p[n]||'';f('key').value='';f('key').type='password';
+  const s=f('secret');s.replaceChildren(new Option('请选择已保存密钥',''));for(const k of secrets)s.append(new Option(k.label||'未命名密钥',k.id));s.value=p.secretId||'';
+  q('.xx-editor').hidden=false; q('.xx-editor').scrollIntoView({block:'nearest'});
+}
+function closeEditor(){q('.xx-editor').hidden=true;f('key').value='';editing=null;}
+async function storeSecret(value,label){
+  assertIdle();await refresh();const previous=secrets.find(s=>s.active)?.id;
+  // The native write operation activates the new key. Restore the original immediately.
+  if(!previous && oai_settings.custom_url) throw Error('当前没有活动密钥。请先在原生 API 页面为当前地址保存密钥，再用星匣保存当前连接。');
+  const data=await post('/api/secrets/write',{key:KEY,value,label:'星匣 · '+label});
+  if(!data.id)throw Error('原生密钥保存未返回 ID。');
+  try{if(previous)await post('/api/secrets/rotate',{key:KEY,id:previous});await refresh();if(previous&&!secrets.some(s=>s.id===previous&&s.active))throw Error('未能恢复原密钥。请在原生 API 页面检查当前密钥。');}
+  finally{await readSecretState();}
+  return data.id;
+}
+async function save(){
+  const p=validate({name:f('name').value,url:f('url').value,model:f('model').value,note:f('note').value,secretId:f('secret').value});
+  const newKey=f('key').value.trim();if(newKey){p.secretId=await storeSecret(newKey,p.name);f('key').value='';}
+  await refresh();if(!keyExists(p))throw Error('请选择或输入一个有效的密钥。');
+  if(editing){const i=settings.profiles.findIndex(x=>x.id===editing);if(i<0)throw Error('预设已不存在。');settings.profiles[i]={...p,id:editing};}
+  else settings.profiles.push({...p,id:id()});
+  persist();closeEditor();render();status('预设已保存。');
+}
+async function apply(p){
+  assertIdle();await refresh();if(!keyExists(p))throw Error('密钥已丢失，请编辑并重新绑定。');if(!p.model)throw Error('请先拉取或填写模型。');
+  if(!confirm(`切换到 ${p.name}？\n${p.url}\n将使用这个预设绑定的密钥，并清空原自定义附加请求头及主体参数，其他聊天设置不变。`))return;
+  const fields=['#main_api','#chat_completion_source','#custom_api_url_text','#custom_model_id','#api_button_openai'];if(fields.some(s=>!document.querySelector(s)))throw Error('原生 API 控件不兼容。');
+  // Set the destination synchronously before activating its key. No connection event is fired yet.
+  const old={url:oai_settings.custom_url,model:oai_settings.custom_model,headers:oai_settings.custom_include_headers,include:oai_settings.custom_include_body,exclude:oai_settings.custom_exclude_body};
+  const oldKey=secrets.find(s=>s.active)?.id;
+  oai_settings.custom_url=p.url;oai_settings.custom_model=p.model;oai_settings.custom_include_headers='';oai_settings.custom_include_body='';oai_settings.custom_exclude_body='';
+  try{await post('/api/secrets/rotate',{key:KEY,id:p.secretId});await refresh();if(!secrets.some(s=>s.id===p.secretId&&s.active))throw Error('密钥未成功激活。');await readSecretState();}
+  catch(e){if(oldKey){try{await post('/api/secrets/rotate',{key:KEY,id:oldKey});}catch{throw Error('切换失败且无法恢复旧密钥，请检查原生 API 页面，暂勿发送消息。');}}Object.assign(oai_settings,{custom_url:old.url,custom_model:old.model,custom_include_headers:old.headers,custom_include_body:old.include,custom_exclude_body:old.exclude});throw e;}
+  $('#connection_profiles').val('').trigger('change');
+  $('#api_key_custom').val('').trigger('input');
+  $('#custom_api_url_text').val(p.url).trigger('input');$('#custom_model_id').val(p.model).trigger('input');
+  if($('#chat_completion_source').val()!=='custom')$('#chat_completion_source').val('custom').trigger('change');
+  if($('#main_api').val()!=='openai')$('#main_api').val('openai').trigger('change');
+  $('#api_button_openai').trigger('click');persist();render();status('已应用 URL、模型和密钥；正在由酒馆连接。请用拉取模型或测试确认。');
+}
+async function modelIds(p){await refresh();if(!keyExists(p))throw Error('密钥未绑定。');const data=await post('/api/backends/chat-completions/status',{chat_completion_source:'custom',custom_url:p.url,secret_id:p.secretId,custom_include_headers:''});if(data.error||!Array.isArray(data.data))throw Error('模型接口未成功响应。酒馆后台可能隐藏了上游错误；请检查密钥、地址、网络及后台日志。');return [...new Set(data.data.map(x=>x?.id).filter(x=>typeof x==='string'&&x.length))].sort();}
+async function models(p){const items=await modelIds(p);if(!items.length){status('模型接口可响应，但列表为空。可手动输入模型。');return;}const dlg=document.createElement('dialog');dlg.className='xx-dialog';const title=text('h3','选择模型'),search=document.createElement('input'),list=document.createElement('select'),actions=text('div','','xx-actions'),ok=text('button','保存模型'),cancel=text('button','关闭');search.placeholder='搜索模型';list.size=8;function fill(){list.replaceChildren();for(const item of items.filter(x=>x.toLowerCase().includes(search.value.toLowerCase())))list.append(new Option(item,item));if([...list.options].some(x=>x.value===p.model))list.value=p.model;}search.oninput=fill;fill();actions.append(ok,cancel);dlg.append(title,search,list,actions);document.body.append(dlg);cancel.onclick=()=>dlg.close();ok.onclick=()=>{if(!list.value)return;p.model=list.value;persist();render();status('模型已保存。点击切换连接使其生效。');dlg.close();};dlg.addEventListener('close',()=>dlg.remove(),{once:true});dlg.showModal();status(`成功拉取 ${items.length} 个模型。`);}
+async function test(p){assertIdle();await refresh();if(!keyExists(p)||!p.model)throw Error('请先绑定密钥并填写模型。');if(!confirm(`向 ${p.name} 发送一条简短测试消息？可能消耗少量额度。`))return;const result=await post('/api/backends/chat-completions/generate',{chat_completion_source:'custom',custom_url:p.url,secret_id:p.secretId,model:p.model,messages:[{role:'user',content:'Reply with OK.'}],max_tokens:16,stream:false,custom_include_headers:'',custom_include_body:'',custom_exclude_body:''},45000);if(result.error||!result.choices?.length)throw Error('测试未返回有效回复。可能是模型、额度、鉴权或网络问题；请检查后台日志。');status('测试成功：收到模型回复（不写入聊天记录）。');}
+async function readKey(p){await refresh();if(!keyExists(p))throw Error('密钥未绑定。');const r=await post('/api/secrets/find',{key:KEY,id:p.secretId});if(typeof r.value!=='string'||!r.value)throw Error('原生密钥不可读取。');return r.value;}
+async function view(p){const value=await readKey(p);const dlg=document.createElement('dialog');dlg.className='xx-dialog';const input=document.createElement('input');input.readOnly=true;input.value=value;const copy=text('button','复制'),close=text('button','关闭');copy.onclick=async()=>{try{await navigator.clipboard.writeText(value);status('已复制密钥。');}catch{input.select();status('请长按选中文字复制。');}};close.onclick=()=>dlg.close();dlg.append(text('h3','密钥 · '+p.name),input,copy,close);dlg.addEventListener('close',()=>{input.value='';dlg.remove();},{once:true});document.body.append(dlg);dlg.showModal();}
+const enc=new TextEncoder(),dec=new TextDecoder();
+const b64=bytes=>btoa(Array.from(new Uint8Array(bytes),x=>String.fromCharCode(x)).join(''));
+const un64=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
+async function derive(password,salt){if(!crypto.subtle)throw Error('当前 WebView 不支持安全加密。');const base=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:600000},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);}
+async function backup(){if(!settings.profiles.length)throw Error('没有预设可备份。');const withKeys=confirm('是否备份完整密钥？确定：完整备份（要求原生允许查看）；取消：仅备份预设和本地密钥引用。');const pw=prompt('设置备份密码（至少 8 字符，妥善保存）');if(pw===null)return;if(pw.length<8)throw Error('备份密码至少 8 字符。');if(prompt('再次输入备份密码')!==pw)throw Error('两次密码不同。');const records=[];for(const p of settings.profiles){const row={...p};if(withKeys)row.key=await readKey(p);records.push(row);}const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12)),k=await derive(pw,salt);const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv},k,enc.encode(JSON.stringify(records)));const blob=new Blob([JSON.stringify({format:'xingxia-v1',salt:b64(salt),iv:b64(iv),data:b64(ciphertext)})],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='xingxia-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);status('已生成加密备份文件。请确认系统保存成功。');}
+async function restore(file){assertIdle();if(file.size>2000000)throw Error('备份文件过大。');const obj=JSON.parse(await file.text());if(obj.format!=='xingxia-v1')throw Error('不是星匣备份。');const pw=prompt('输入备份密码');if(pw===null)return;let records;try{const k=await derive(pw,un64(obj.salt));records=JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:un64(obj.iv)},k,un64(obj.data))));}catch{throw Error('密码错误或备份已损坏。');}if(!Array.isArray(records)||records.length>500)throw Error('备份格式异常。');const validated=records.map(r=>({...validate(r),key:typeof r.key==='string'?r.key:''}));if(!confirm(`导入 ${validated.length} 条预设？仅追加，不覆盖旧预设。`))return;let count=0;for(const row of validated){const {key,...p}=row;if(key)p.secretId=await storeSecret(key,p.name);settings.profiles.push({...p,id:id()});persist();count++;}await refresh();render();status(`已导入 ${count} 条。若密钥未绑定，请编辑重新选择。`);}
+async function run(fn){if(busy)return;busy=true;root.querySelectorAll('button').forEach(b=>b.disabled=true);try{await fn();}catch(e){status(String(e.message||'操作失败'));}finally{busy=false;root.querySelectorAll('button').forEach(b=>b.disabled=false);}}
+root.addEventListener('click',e=>{const b=e.target.closest('button[data-a]');if(!b)return; e.preventDefault();run(async()=>{const a=b.dataset.a,p=settings.profiles.find(x=>x.id===b.dataset.id);if(a==='new'){await refresh();openEditor();}else if(a==='capture'){await refresh();if(main_api!=='openai'||oai_settings.chat_completion_source!=='custom')throw Error('请先选择原生自定义（兼容 OpenAI）。');openEditor({name:'当前连接',url:oai_settings.custom_url,model:oai_settings.custom_model,secretId:secrets.find(s=>s.active)?.id});}else if(a==='refresh'){await refresh();render();status('已刷新。');}else if(a==='save')await save();else if(a==='cancel')closeEditor();else if(a==='export')await backup();else if(a==='import')q('.xx-file').click();else if(p){if(a==='apply')await apply(p);else if(a==='models')await models(p);else if(a==='test')await test(p);else if(a==='view')await view(p);else if(a==='edit'){await refresh();openEditor(p);}else if(a==='delete'&&confirm('删除此预设？原生密钥不会被删除。')){settings.profiles=settings.profiles.filter(x=>x.id!==p.id);persist();render();}}});});
+q('.xx-search').addEventListener('input',render);q('.xx-file').addEventListener('change',e=>{const file=e.target.files[0];e.target.value='';if(file)run(()=>restore(file));});
+$(async()=>{if(document.getElementById(root.id))return;settings=extension_settings[NS]??={profiles:[]};if(!Array.isArray(settings.profiles))settings.profiles=[];const mount=document.querySelector('#extensions_settings2')||document.querySelector('#extensions_settings');if(!mount){console.warn('星匣：未找到扩展设置容器');return;}mount.append(root);render();try{await refresh();render();}catch(e){status(e.message);}});
