@@ -37,3 +37,13 @@
 .xx-floating-ball:active{cursor:grabbing;}
 .xx-float-panel{position:fixed;z-index:9501;width:min(330px,calc(100vw - 16px));max-height:calc(100dvh - 150px);overflow:auto;padding:12px;box-shadow:0 3px 16px #0002;}
 .xx-float-panel[hidden],.xx-floating-ball[hidden]{display:none!important;}
+
+/* V1.1.1: Android-compatible model picker */
+.xx-model-dialog{max-height:85dvh;overflow:auto;}
+.xx-model-dialog .xx-model-list{display:flex;flex-direction:column;gap:3px;min-height:72px;max-height:min(36dvh,280px);overflow-y:auto;overscroll-behavior:contain;border:1px solid #ddd;border-radius:6px;padding:4px;}
+.xx-model-dialog .xx-model-row{display:block;width:100%;height:auto;min-height:36px;flex-shrink:0;margin:0;text-align:left;overflow-wrap:anywhere;white-space:normal;}
+.xx-model-dialog .xx-model-row[aria-pressed="true"]{background:#222!important;color:#fff!important;}
+.xx-model-dialog .xx-model-info,.xx-model-dialog .xx-model-label,.xx-model-dialog .xx-model-empty{font-size:12px;color:#555!important;overflow-wrap:anywhere;}
+.xx-model-dialog .xx-model-label{display:block;margin-top:8px;}
+.xx-model-dialog .xx-model-empty{padding:8px;margin:0;}
+.xx-model-dialog .xx-actions button{margin:0;}
