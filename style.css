@@ -47,3 +47,11 @@
 .xx-model-dialog .xx-model-label{display:block;margin-top:8px;}
 .xx-model-dialog .xx-model-empty{padding:8px;margin:0;}
 .xx-model-dialog .xx-actions button{margin:0;}
+
+/* V1.2.0: white, compact update dialog */
+#xingxia-api-hub .xx-update-head{display:flex;align-items:center;justify-content:space-between;gap:6px;}
+#xingxia-api-hub .xx-update-note,.xx-update-dialog .xx-update-remote,.xx-update-dialog .xx-update-message{color:#555!important;font-size:12px;overflow-wrap:anywhere;}
+.xx-update-dialog{max-height:80vh;overflow:auto;}
+.xx-update-dialog p{color:#333!important;line-height:1.55;margin:8px 0;}
+.xx-update-dialog .xx-update-primary{background:#222!important;color:#fff!important;}
+.xx-update-dialog button:disabled{opacity:.5;cursor:wait;}
